@@ -2,16 +2,15 @@ import {DB_VERSION} from './schema.js';
 import {parseRecord} from '../import/json-parser.js';
 const DB_NAME='horagai-bay-viewer';
 let dbPromise;
-export function openDB(){if(dbPromise)return dbPromise;dbPromise=new Promise((resolve,reject)=>{const req=indexedDB.open(DB_NAME,DB_VERSION);req.onupgradeneeded=(event)=>{const db=req.result;if(!db.objectStoreNames.contains('records')){const s=db.createObjectStore('records',{keyPath:'id'});s.createIndex('type','type');s.createIndex('playedAt','playedAt');s.createIndex('hash','hash',{unique:false});}if(!db.objectStoreNames.contains('staging'))db.createObjectStore('staging',{keyPath:'id'});if(!db.objectStoreNames.contains('imports'))db.createObjectStore('imports',{keyPath:'id'});if(!db.objectStoreNames.contains('importProgress'))db.createObjectStore('importProgress',{keyPath:'id'});if(!db.objectStoreNames.contains('trash'))db.createObjectStore('trash',{keyPath:'id'});if(!db.objectStoreNames.contains('images'))db.createObjectStore('images',{keyPath:'url'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta',{keyPath:'key'});if(!db.objectStoreNames.contains('backups'))db.createObjectStore('backups',{keyPath:'id'});
+function handleUpgrade(event){const db=event.target.result;const transaction=event.target.transaction;if(!db.objectStoreNames.contains('records')){const s=db.createObjectStore('records',{keyPath:'id'});s.createIndex('type','type');s.createIndex('playedAt','playedAt');s.createIndex('hash','hash',{unique:false});}if(!db.objectStoreNames.contains('staging'))db.createObjectStore('staging',{keyPath:'id'});if(!db.objectStoreNames.contains('imports'))db.createObjectStore('imports',{keyPath:'id'});if(!db.objectStoreNames.contains('importProgress'))db.createObjectStore('importProgress',{keyPath:'id'});if(!db.objectStoreNames.contains('trash'))db.createObjectStore('trash',{keyPath:'id'});if(!db.objectStoreNames.contains('images'))db.createObjectStore('images',{keyPath:'url'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta',{keyPath:'key'});if(!db.objectStoreNames.contains('backups'))db.createObjectStore('backups',{keyPath:'id'});
 if(!db.objectStoreNames.contains('recordIndex')){
  const indexStore=db.createObjectStore('recordIndex',{keyPath:'id'});
  indexStore.createIndex('type','type');
- const records=req.transaction.objectStore('records');
+ const records=transaction.objectStore('records');
  const cursor=records.openCursor();
  cursor.onsuccess=()=>{const item=cursor.result;if(!item)return;const r=item.value;indexStore.put({id:r.id,type:r.type,summary:r.summary,playedAt:r.playedAt,searchText:r.searchText||'',hash:r.hash,rawBytes:(r.raw?.length||0)*2});item.continue();};
 }
 if(event.oldVersion<5){
- const transaction=req.transaction;
  const refreshSalmon=(storeName,updateIndex)=>{
   const store=transaction.objectStore(storeName),cursor=store.openCursor();
   cursor.onsuccess=()=>{
@@ -33,7 +32,9 @@ if(event.oldVersion<5){
  };
  refreshSalmon('records',true);
  refreshSalmon('trash',false);
-}};req.onsuccess=()=>{const db=req.result;db.onversionchange=()=>{db.close();dbPromise=null;};resolve(db);};req.onerror=()=>reject(req.error);});return dbPromise;}
+}}
+function connectDB(resolve,reject,version=null){const req=version===null?indexedDB.open(DB_NAME):indexedDB.open(DB_NAME,version);req.onupgradeneeded=handleUpgrade;req.onsuccess=()=>{const db=req.result;db.onversionchange=()=>{db.close();dbPromise=null;};if(db.version<DB_VERSION){db.close();connectDB(resolve,reject,DB_VERSION);return;}resolve(db);};req.onerror=()=>{dbPromise=null;reject(req.error);};}
+export function openDB(){if(dbPromise)return dbPromise;dbPromise=new Promise((resolve,reject)=>connectDB(resolve,reject));return dbPromise;}
 export async function tx(storeNames,mode,fn){const db=await openDB();return new Promise((resolve,reject)=>{const t=db.transaction(storeNames,mode);let result;try{result=fn(t);}catch(e){t.abort();reject(e);return;}t.oncomplete=()=>resolve(result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||new Error('transaction aborted'));});}
 export async function put(store,value){return tx([store],'readwrite',t=>t.objectStore(store).put(value));}
 export async function get(store,key){const db=await openDB();return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
